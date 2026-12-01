@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CineExplorer — Exploração e Recomendação de Filmes</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <!-- Cabeçalho Editorial + KPIs -->
+  <header class="site-header">
+    <div class="container">
+      <div class="header-top">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <rect x="2" y="4" width="20" height="16" rx="2.5"></rect>
+              <line x1="7" y1="4" x2="7" y2="20"></line>
+              <line x1="17" y1="4" x2="17" y2="20"></line>
+              <line x1="2" y1="9" x2="7" y2="9"></line>
+              <line x1="2" y1="15" x2="7" y2="15"></line>
+              <line x1="17" y1="9" x2="22" y2="9"></line>
+              <line x1="17" y1="15" x2="22" y2="15"></line>
+            </svg>
+          </div>
+          <div>
+            <p class="eyebrow">Banco MySQL · recomendacao_filmes_parte2</p>
+            <h1>CineExplorer</h1>
+          </div>
+        </div>
+        <div class="header-pills">
+          <span class="status-pill" id="db-status-pill">
+            <span class="status-dot"></span>
+            <span id="db-status-text">Conectando ao MySQL…</span>
+          </span>
+          <span class="tech-pill">SQL Puro · Somente Leitura</span>
+        </div>
+      </div>
+
+      <!-- KPIs gerais carregados de /api/resumo -->
+      <section class="kpi-grid" aria-label="Indicadores gerais do catálogo">
+        <article class="kpi-card">
+          <span class="kpi-label">Filmes</span>
+          <strong class="kpi-value" id="kpi-filmes">—</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Pessoas no Elenco</span>
+          <strong class="kpi-value" id="kpi-pessoas">—</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Produtoras</span>
+          <strong class="kpi-value" id="kpi-produtoras">—</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Gêneros</span>
+          <strong class="kpi-value" id="kpi-generos">—</strong>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">Palavras-chave</span>
+          <strong class="kpi-value" id="kpi-palavras">—</strong>
+        </article>
+        <article class="kpi-card kpi-card--accent">
+          <span class="kpi-label">Nota Média Global</span>
+          <strong class="kpi-value" id="kpi-media">—</strong>
+        </article>
+      </section>
+    </div>
+  </header>
+
+  <!-- Alerta global caso o MySQL esteja offline -->
+  <div class="container">
+    <div id="global-error-banner" class="error-banner hidden" role="alert">
+      <div class="error-banner-body">
+        <strong>Banco de dados indisponível</strong>
+        <p id="global-error-message">
+          Não foi possível conectar ao MySQL. Verifique se o servidor está em execução e se o arquivo <code>.env</code> está configurado.
+        </p>
+      </div>
+      <button type="button" class="btn btn-secondary" id="btn-retry-global">Tentar novamente</button>
+    </div>
+  </div>
+
+  <!-- Navegação por 5 abas principais -->
+  <nav class="tabs-bar" aria-label="Consultas principais">
+    <div class="container">
+      <div class="tabs-list" role="tablist">
+        <button class="tab-btn active" role="tab" aria-selected="true" data-tab="catalogo">
+          <span class="tab-num">01</span>
+          <span>Catálogo Geral</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="elenco">
+          <span class="tab-num">02</span>
+          <span>Elenco por Gênero</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="generos">
+          <span class="tab-num">03</span>
+          <span>Estatísticas por Gênero</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="produtoras">
+          <span class="tab-num">04</span>
+          <span>Produtoras de Elite</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="similares">
+          <span class="tab-num">05</span>
+          <span>Recomendador Temático</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Conteúdo principal -->
+  <main class="container main-content">
+    <!-- ================================================================
+         ABA 1 — CATÁLOGO GERAL (CONSULTA 1)
+         ================================================================ -->
+    <section id="tab-catalogo" class="tab-panel active" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Catálogo Geral de Filmes</h2>
+          <p class="panel-subtitle">
+            Exploração completa com <code>INNER JOIN</code> em gêneros e <code>LEFT JOIN</code> + <code>COALESCE</code> para preservar filmes sem produtora cadastrada.
+          </p>
+        </div>
+        <button type="button" class="btn-sql-toggle" data-sql-target="sql-catalogo" aria-expanded="false">
+          <span class="sql-icon">&lt;/&gt;</span> Ver SQL executado
+        </button>
+      </div>
+
+      <div id="sql-catalogo" class="sql-drawer hidden">
+        <div class="sql-drawer-header">
+          <span>Consulta 1 · SQL puro executado no MySQL</span>
+          <button type="button" class="btn-copy-sql" data-copy-target="sql-code-catalogo">Copiar SQL</button>
+        </div>
+        <pre><code id="sql-code-catalogo">Carregando consulta…</code></pre>
+      </div>
+
+      <div class="controls-bar">
+        <div class="control-group control-group--grow">
+          <label for="cat-busca">Buscar por título</label>
+          <input
+            type="search"
+            id="cat-busca"
+            placeholder="Ex.: Origem, Matrix, Interstellar…"
+            autocomplete="off"
+          />
+        </div>
+
+        <div class="control-group">
+          <label for="cat-genero">Gênero</label>
+          <select id="cat-genero">
+            <option value="">Todos os gêneros</option>
+          </select>
+        </div>
+
+        <div class="control-group control-group--switch">
+          <label class="switch-label" for="cat-sem-produtora">
+            <input type="checkbox" id="cat-sem-produtora" />
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-text">Somente sem produtora <small>(LEFT JOIN)</small></span>
+          </label>
+        </div>
+
+        <div class="control-group control-group--actions">
+          <button type="button" class="btn btn-ghost" id="cat-limpar">Limpar</button>
+        </div>
+      </div>
+
+      <div class="results-meta" id="cat-meta"></div>
+      <div id="cat-container" class="movies-grid"></div>
+      <div id="cat-paginacao" class="pagination"></div>
+    </section>
+
+    <!-- ================================================================
+         ABA 2 — ELENCO POR GÊNERO (CONSULTA 2)
+         ================================================================ -->
+    <section id="tab-elenco" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Elenco Principal por Gênero</h2>
+          <p class="panel-subtitle">
+            Lista atores e atrizes protagonistas filtrando gênero e posição máxima nos créditos, ordenados por popularidade e nota do filme.
+          </p>
+        </div>
+        <button type="button" class="btn-sql-toggle" data-sql-target="sql-elenco" aria-expanded="false">
+          <span class="sql-icon">&lt;/&gt;</span> Ver SQL executado
+        </button>
+      </div>
+
+      <div id="sql-elenco" class="sql-drawer hidden">
+        <div class="sql-drawer-header">
+          <span>Consulta 2 · SQL puro executado no MySQL</span>
+          <button type="button" class="btn-copy-sql" data-copy-target="sql-code-elenco">Copiar SQL</button>
+        </div>
+        <pre><code id="sql-code-elenco">Carregando consulta…</code></pre>
+      </div>
+
+      <div class="controls-bar">
+        <div class="control-group">
+          <label for="elenco-genero">Gênero</label>
+          <select id="elenco-genero">
+            <option value="Aventura">Aventura</option>
+          </select>
+        </div>
+
+        <div class="control-group control-group--range">
+          <label for="elenco-max-ordem">
+            Ordem máxima no elenco: <strong id="elenco-max-ordem-val">3</strong>
+          </label>
+          <input type="range" id="elenco-max-ordem" min="0" max="15" step="1" value="3" />
+        </div>
+
+        <div class="control-group">
+          <label for="elenco-limite">Limite de resultados</label>
+          <select id="elenco-limite">
+            <option value="25">25 registros</option>
+            <option value="50" selected>50 registros</option>
+            <option value="100">100 registros</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="results-meta" id="elenco-meta"></div>
+      <div id="elenco-container" class="table-card"></div>
+    </section>
+
+    <!-- ================================================================
+         ABA 3 — ESTATÍSTICAS POR GÊNERO (CONSULTA 3)
+         ================================================================ -->
+    <section id="tab-generos" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Estatísticas por Gênero</h2>
+          <p class="panel-subtitle">
+            Agregação com <code>GROUP BY</code> e <code>HAVING</code> comparando média de notas, volume de filmes, maior nota e total de votos.
+          </p>
+        </div>
+        <button type="button" class="btn-sql-toggle" data-sql-target="sql-generos" aria-expanded="false">
+          <span class="sql-icon">&lt;/&gt;</span> Ver SQL executado
+        </button>
+      </div>
+
+      <div id="sql-generos" class="sql-drawer hidden">
+        <div class="sql-drawer-header">
+          <span>Consulta 3 · SQL puro executado no MySQL</span>
+          <button type="button" class="btn-copy-sql" data-copy-target="sql-code-generos">Copiar SQL</button>
+        </div>
+        <pre><code id="sql-code-generos">Carregando consulta…</code></pre>
+      </div>
+
+      <div class="controls-bar">
+        <div class="control-group control-group--range control-group--wide">
+          <label for="gen-min-filmes">
+            Mínimo de filmes no gênero (<code>HAVING COUNT &gt;=</code>): <strong id="gen-min-filmes-val">50</strong>
+          </label>
+          <input type="range" id="gen-min-filmes" min="1" max="300" step="5" value="50" />
+        </div>
+        <div class="control-group">
+          <label for="gen-min-filmes-num">Valor exato</label>
+          <input type="number" id="gen-min-filmes-num" min="1" max="1000" value="50" />
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-card-header">
+          <h3>Média de Nota vs. Total de Filmes por Gênero</h3>
+          <span class="chart-legend-note">Barras: nota média · Linha: volume de filmes</span>
+        </div>
+        <div class="chart-wrapper">
+          <canvas id="chart-generos"></canvas>
+        </div>
+      </div>
+
+      <div class="results-meta" id="gen-meta"></div>
+      <div id="gen-container" class="table-card"></div>
+    </section>
+
+    <!-- ================================================================
+         ABA 4 — PRODUTORAS DE ELITE (CONSULTA 4)
+         ================================================================ -->
+    <section id="tab-produtoras" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Produtoras de Elite</h2>
+          <p class="panel-subtitle">
+            Estúdios com média superior à média global do catálogo, calculada dinamicamente via subconsulta escalar no <code>HAVING</code>.
+          </p>
+        </div>
+        <button type="button" class="btn-sql-toggle" data-sql-target="sql-produtoras" aria-expanded="false">
+          <span class="sql-icon">&lt;/&gt;</span> Ver SQL executado
+        </button>
+      </div>
+
+      <div id="sql-produtoras" class="sql-drawer hidden">
+        <div class="sql-drawer-header">
+          <span>Consulta 4 · SQL puro executado no MySQL</span>
+          <button type="button" class="btn-copy-sql" data-copy-target="sql-code-produtoras">Copiar SQL</button>
+        </div>
+        <pre><code id="sql-code-produtoras">Carregando consulta…</code></pre>
+      </div>
+
+      <div class="controls-bar">
+        <div class="control-group control-group--range">
+          <label for="prod-min-filmes">
+            Mínimo de filmes: <strong id="prod-min-filmes-val">10</strong>
+          </label>
+          <input type="range" id="prod-min-filmes" min="1" max="60" step="1" value="10" />
+        </div>
+
+        <div class="control-group">
+          <label for="prod-pais">País de origem</label>
+          <select id="prod-pais">
+            <option value="">Todos os países</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label for="prod-limite">Limite</label>
+          <select id="prod-limite">
+            <option value="10">Top 10</option>
+            <option value="20" selected>Top 20</option>
+            <option value="40">Top 40</option>
+          </select>
+        </div>
+
+        <div class="reference-pill" id="prod-media-global-pill">
+          Média global: <strong>—</strong>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="chart-card-header">
+          <h3>Ranking de Produtoras Acima da Média Global</h3>
+          <span class="chart-legend-note" id="prod-chart-note">Linha tracejada indica a média global do banco</span>
+        </div>
+        <div class="chart-wrapper chart-wrapper--tall">
+          <canvas id="chart-produtoras"></canvas>
+        </div>
+      </div>
+
+      <div class="results-meta" id="prod-meta"></div>
+      <div id="prod-container" class="table-card"></div>
+    </section>
+
+    <!-- ================================================================
+         ABA 5 — RECOMENDADOR TEMÁTICO (CONSULTA 5)
+         ================================================================ -->
+    <section id="tab-similares" class="tab-panel" role="tabpanel">
+      <div class="panel-header">
+        <div>
+          <h2>Recomendador por Similaridade Temática</h2>
+          <p class="panel-subtitle">
+            Recomenda filmes que compartilham o maior número de palavras-chave com o filme de referência usando subconsulta com <code>IN</code>.
+          </p>
+        </div>
+        <button type="button" class="btn-sql-toggle" data-sql-target="sql-similares" aria-expanded="false">
+          <span class="sql-icon">&lt;/&gt;</span> Ver SQL executado
+        </button>
+      </div>
+
+      <div id="sql-similares" class="sql-drawer hidden">
+        <div class="sql-drawer-header">
+          <span>Consulta 5 · SQL puro executado no MySQL</span>
+          <button type="button" class="btn-copy-sql" data-copy-target="sql-code-similares">Copiar SQL</button>
+        </div>
+        <pre><code id="sql-code-similares">Carregando consulta…</code></pre>
+      </div>
+
+      <div class="controls-bar">
+        <div class="control-group control-group--grow autocomplete-wrapper">
+          <label for="sim-busca">Escolha qualquer filme do catálogo</label>
+          <input
+            type="search"
+            id="sim-busca"
+            placeholder="Digite o nome de um filme (ex.: A Origem, Matrix, Batman…)"
+            autocomplete="off"
+          />
+          <div id="sim-autocomplete" class="autocomplete-list hidden" role="listbox"></div>
+        </div>
+
+        <div class="control-group">
+          <label for="sim-limite">Qtd. de recomendações</label>
+          <select id="sim-limite">
+            <option value="8">8 filmes</option>
+            <option value="12" selected>12 filmes</option>
+            <option value="20">20 filmes</option>
+          </select>
+        </div>
+
+        <div class="control-group control-group--actions">
+          <button type="button" class="btn btn-secondary" id="sim-btn-padrao">
+            Voltar para A Origem
+          </button>
+        </div>
+      </div>
+
+      <div id="sim-hero"></div>
+      <div class="results-meta" id="sim-meta"></div>
+      <div id="sim-container" class="similares-grid"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <span>CineExplorer · FastAPI + MySQL (SQL Puro) + Chart.js</span>
+      <span>Aplicação somente leitura sobre <code>recomendacao_filmes_parte2</code></span>
+    </div>
+  </footer>
+
+  <!-- Modal de detalhes do filme -->
+  <div id="movie-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-dialog">
+      <button type="button" class="modal-close" id="modal-close" aria-label="Fechar detalhes">&times;</button>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+</body>
+</html>
