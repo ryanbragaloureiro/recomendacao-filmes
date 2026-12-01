@@ -18,3 +18,8 @@ env/
 .idea/
 .DS_Store
 Thumbs.db
+.local/
+static/posters/
+.pytest_cache/
+test-results/
+playwright-report/

@@ -9,6 +9,7 @@ prepared statements com placeholders %s.
 from __future__ import annotations
 
 import datetime
+import configparser
 import os
 import threading
 from decimal import Decimal
@@ -35,9 +36,14 @@ _connection_pool: pooling.MySQLConnectionPool | None = None
 
 def _obter_configuracao_db() -> dict[str, Any]:
     """Monta o dicionário de configuração do MySQL relendo o arquivo .env."""
-    load_dotenv(dotenv_path=RAIZ_PROJETO / ".env", override=True)
+    load_dotenv(dotenv_path=RAIZ_PROJETO / ".env", override=False)
+    local = configparser.ConfigParser()
+    caminho = Path(os.getenv('DB_CONFIG_FILE', str(RAIZ_PROJETO.parent / 'output/parte2/.local/cliente.ini')))
+    if caminho.is_file() and not os.getenv('DB_HOST'):
+        local.read(caminho, encoding='utf-8')
+    existente = dict(local['client']) if local.has_section('client') else {}
 
-    porta_str = os.getenv("DB_PORT", "3306").strip()
+    porta_str = os.getenv("DB_PORT", existente.get('port', '3306')).strip()
     try:
         porta = int(porta_str)
     except ValueError as exc:
@@ -46,10 +52,10 @@ def _obter_configuracao_db() -> dict[str, Any]:
         ) from exc
 
     return {
-        "host": os.getenv("DB_HOST", "127.0.0.1").strip(),
+        "host": os.getenv("DB_HOST", existente.get('host', '127.0.0.1')).strip(),
         "port": porta,
-        "user": os.getenv("DB_USER", "root").strip(),
-        "password": os.getenv("DB_PASSWORD", ""),
+        "user": os.getenv("DB_USER", existente.get('user', 'root')).strip(),
+        "password": os.getenv("DB_PASSWORD", existente.get('password', '')),
         "database": os.getenv("DB_NAME", "recomendacao_filmes_parte2").strip(),
         "charset": "utf8mb4",
         "autocommit": True,

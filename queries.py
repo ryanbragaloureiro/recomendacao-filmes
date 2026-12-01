@@ -131,6 +131,7 @@ def consultar_catalogo(
 # =============================================================================
 
 SQL_ELENCO_POR_GENERO = """SELECT
+    p.id_pessoa,
     p.nome AS ator_atriz,
     a.personagem,
     a.ordem AS ordem_elenco,
@@ -180,6 +181,7 @@ def consultar_elenco_por_genero(
 # =============================================================================
 
 SQL_ESTATISTICAS_GENEROS = """SELECT
+    g.id_genero,
     g.nome AS genero,
     COUNT(f.id_filme) AS total_filmes,
     ROUND(AVG(f.nota), 2) AS media_nota,
@@ -215,6 +217,7 @@ def consultar_estatisticas_generos(min_filmes: int = 50) -> dict[str, Any]:
 # =============================================================================
 
 SQL_PRODUTORAS_ELITE = """SELECT
+    pr.id_produtora,
     pr.nome AS produtora,
     pr.pais_origem,
     COUNT(f.id_filme) AS qtd_filmes,
@@ -468,7 +471,7 @@ WHERE id_filme = %s;"""
         filme["nota"] = round(float(filme["nota"]), 2)
 
     generos = executar_select(
-        """SELECT g.nome
+        """SELECT g.id_genero, g.nome
         FROM Genero AS g
         INNER JOIN Possui AS po ON g.id_genero = po.id_genero
         WHERE po.id_filme = %s
@@ -477,7 +480,7 @@ WHERE id_filme = %s;"""
     )
 
     produtoras = executar_select(
-        """SELECT pr.nome, pr.pais_origem
+        """SELECT pr.id_produtora, pr.nome, pr.pais_origem
         FROM Produtora AS pr
         INNER JOIN Produzido_por AS pp ON pr.id_produtora = pp.id_produtora
         WHERE pp.id_filme = %s
@@ -506,6 +509,7 @@ WHERE id_filme = %s;"""
     palavras_chave = executar_select(SQL_PALAVRAS_CHAVE_FILME, (id_filme,))
 
     filme["generos"] = [g["nome"] for g in generos]
+    filme['generos_detalhes'] = generos
     filme["produtoras"] = produtoras
     filme["elenco"] = elenco
     filme["palavras_chave"] = [pc["nome"] for pc in palavras_chave]

@@ -1,0 +1,237 @@
+"""Regressões da navegação e da descoberta no Chrome, sem tomar a janela do usuário."""
+import json
+import re
+import sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+sys.stdout.reconfigure(encoding='utf-8')
+ROOT=Path(__file__).resolve().parents[1]
+OUT=ROOT/'test-results'
+OUT.mkdir(exist_ok=True)
+BASE='http://127.0.0.1:8000'
+checks=[]
+errors=[]
+def ok(label):
+    checks.append(label)
+    print('PASS',label,flush=True)
+def ids(page,selector='#discovery-film-grid'):
+    return page.locator(selector+' .film-card').evaluate_all('(nodes)=>nodes.map(n=>n.dataset.filmId)')
+
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path=r'C:/Program Files/Google/Chrome/Application/chrome.exe',headless=True)
+    context=browser.new_context(viewport={'width':1440,'height':1000},locale='pt-BR',reduced_motion='no-preference')
+    page=context.new_page()
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    try:
+        page.goto(BASE,wait_until='domcontentloaded')
+        expect(page.locator('#film-grid .film-card')).to_have_count(24,timeout=30000)
+        expect(page.locator('#result-count')).to_contain_text('1.995')
+        expect(page.locator('#hero-feature')).to_contain_text('RECOMENDAÇÃO DE HOJE')
+        expect(page.locator('#hero-film-name')).not_to_be_empty(timeout=15000)
+        assert page.locator('#motion-toggle').count()==0
+        assert page.locator('.nav-link').first.evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=14
+        assert page.locator('.checkbox-row').first.evaluate('(el)=>parseFloat(getComputedStyle(el).fontSize)')>=13
+        assert page.locator('.film-card').first.evaluate('(el)=>getComputedStyle(el).borderStyle')=='solid'
+        assert not re.search('[↗↘↓←→]',page.locator('body').inner_text())
+        page.mouse.move(830,450)
+        page.wait_for_function('getComputedStyle(document.documentElement).getPropertyValue("--mx").trim()==="830px"')
+        assert page.locator('.cursor-halo').evaluate('(el)=>getComputedStyle(el).display')!='none'
+        page.wait_for_function('document.querySelector("#hero-backdrop").complete')
+        page.screenshot(path=str(OUT/'01-inicio-desktop.png'),animations='disabled')
+        ok('novo destaque, menu legível, ícones, halo e cartões em relevo')
+
+        page.locator('#film-grid .poster-button').first.click()
+        expect(page.locator('#movie-title')).to_have_text('Interestelar',timeout=15000)
+        expect(page.locator('#similar-results .film-card')).not_to_have_count(0,timeout=15000)
+        page.screenshot(path=str(OUT/'02-ficha-filme.png'),animations='disabled')
+        page.locator('#movie-content .movie-actions [data-save]').click()
+        expect(page.locator('#saved-count')).to_have_text('1')
+        page.locator('#similar-results .poster-button').first.click()
+        expect(page.locator('#movie-title')).not_to_have_text('Interestelar',timeout=15000)
+        second_title=page.locator('#movie-title').inner_text()
+        expect(page.locator('#similar-results .film-card')).not_to_have_count(0,timeout=15000)
+        third=page.locator('#similar-results .poster-button:not([data-movie="157336"])').first
+        third.click()
+        expect(page.locator('#movie-title')).not_to_have_text(second_title,timeout=15000)
+        page.locator('#close-movie').click()
+        expect(page.locator('#movie-title')).to_have_text(second_title,timeout=15000)
+        expect(page.locator('#movie-dialog')).to_be_visible()
+        page.locator('#close-movie').click()
+        expect(page.locator('#movie-title')).to_have_text('Interestelar',timeout=15000)
+        expect(page.locator('#movie-dialog')).to_be_visible()
+        page.locator('#close-movie').click()
+        expect(page.locator('#movie-dialog')).not_to_be_visible()
+        ok('X retorna um filme por vez em recomendações encadeadas')
+
+        page.locator('#film-grid .poster-button').first.click()
+        expect(page.locator('#similar-results .film-card')).not_to_have_count(0,timeout=15000)
+        page.locator('#similar-results .poster-button').first.click()
+        expect(page.locator('#movie-title')).not_to_have_text('Interestelar',timeout=15000)
+        page.keyboard.press('Escape')
+        expect(page.locator('#movie-title')).to_have_text('Interestelar',timeout=15000)
+        page.locator('#movie-scroll').evaluate('(el)=>el.scrollTop=el.scrollHeight')
+        expect(page.locator('#close-movie')).to_be_in_viewport()
+        page.locator('#close-movie').click()
+        expect(page.locator('#movie-dialog')).not_to_be_visible()
+        ok('Escape volta ao pai e X fica acessível após rolagem')
+
+        page.locator('.nav-link[data-view="lista"]').click()
+        expect(page.locator('#film-grid .film-card')).to_have_count(1,timeout=15000)
+        page.reload(wait_until='domcontentloaded')
+        expect(page.locator('#film-grid .film-card')).to_have_count(1,timeout=15000)
+        page.locator('.nav-link[data-view="explorar"]').click()
+        expect(page.locator('#film-grid .film-card')).to_have_count(24,timeout=15000)
+        page.locator('#load-more').scroll_into_view_if_needed()
+        page.wait_for_function('document.querySelectorAll("#film-grid .film-card").length>24',timeout=15000)
+        loaded=ids(page,'#film-grid')
+        assert len(loaded)==len(set(loaded))
+        ok('lista persistente e carregamento progressivo sem duplicação')
+
+        page.locator('#facet-generos input[value="28"]').check(timeout=30000)
+        expect(page.locator('#filter-panel')).to_have_attribute('aria-busy','false',timeout=30000)
+        page.locator('summary').filter(has_text='Atores e atrizes').click()
+        page.locator('#actor-search').fill('Denzel')
+        expect(page.locator('#facet-atores')).to_contain_text('Denzel Washington',timeout=30000)
+        page.locator('#facet-atores input[value="5292"]').check(timeout=30000)
+        expect(page.locator('#film-grid .film-card')).to_have_count(7,timeout=30000)
+        expect(page.locator('#filter-panel')).to_have_attribute('aria-busy','false',timeout=30000)
+        before_discover=ids(page,'#film-grid')
+        page.locator('.nav-link[data-view="lista"]').click()
+        expect(page.locator('#film-grid .film-card')).to_have_count(1,timeout=15000)
+        expect(page.locator('#active-filters')).to_be_empty()
+        page.locator('#search').fill('Interestelar')
+        expect(page.locator('#active-filters')).to_contain_text('Interestelar')
+        page.locator('.nav-link[data-view="explorar"]').click()
+        expect(page.locator('#film-grid .film-card')).to_have_count(7,timeout=15000)
+        expect(page.locator('#active-filters')).to_contain_text('Denzel Washington')
+        expect(page.locator('#search')).to_have_value('')
+        page.locator('.nav-link[data-view="lista"]').click()
+        expect(page.locator('#search')).to_have_value('Interestelar')
+        expect(page.locator('#film-grid .film-card')).to_have_count(1,timeout=15000)
+        page.locator('.nav-link[data-view="explorar"]').click()
+        expect(page.locator('#film-grid .film-card')).to_have_count(7,timeout=15000)
+        ok('Minha lista e Explorar têm filtros independentes nos dois sentidos')
+        page.locator('#catalog-section').scroll_into_view_if_needed()
+        page.screenshot(path=str(OUT/'03-filtros-dependentes.png'),animations='disabled')
+        ok('filtros de ação e Denzel continuam dependentes')
+
+        page.locator('.nav-link[data-view="descobrir"]').click()
+        page.locator('[data-discovery="quiz"]').click()
+        expect(page.locator('#quiz-dialog')).to_be_visible()
+        page.locator('#close-quiz').click()
+        expect(page.locator('#quiz-dialog')).not_to_be_visible()
+        page.locator('[data-discovery="quiz"]').click()
+        for step in range(5):
+            expect(page.locator('.quiz-step-label')).to_contain_text(f'{step+1} de 5',timeout=15000)
+            expect(page.locator('[data-quiz-answer="any"]')).to_be_visible()
+            page.locator('[data-quiz-answer="any"]').click()
+        expect(page.locator('#quiz-dialog')).not_to_be_visible()
+        expect(page.locator('#discovery-film-grid .film-card')).to_have_count(30,timeout=15000)
+        expect(page.locator('.nav-link[data-view="descobrir"]')).to_have_attribute('aria-current','page')
+        expect(page.locator('#discovery-result-title')).to_have_text('Achei 30 filmes para você.')
+        assert not re.search(r'máximo|limite|até 30',page.locator('.discovery-results-heading').inner_text(),re.I)
+        assert len(set(ids(page)))==30
+        first_selection=ids(page)
+        page.screenshot(path=str(OUT/'07-descoberta-guiada.png'),animations='disabled')
+        ok('cinco Tanto faz geram 30 sugestões aleatórias dentro de Descobrir')
+
+        page.locator('[data-action="discovery-refresh"]').click()
+        expect(page.locator('#discovery-film-grid .film-card')).to_have_count(30,timeout=15000)
+        assert first_selection!=ids(page)
+        selected=ids(page)
+        page.locator('.nav-link[data-view="explorar"]').click()
+        expect(page.locator('#film-grid .film-card')).to_have_count(7,timeout=15000)
+        expect(page.locator('#active-filters')).to_contain_text('Denzel Washington')
+        assert ids(page,'#film-grid')==before_discover
+        page.locator('.nav-link[data-view="descobrir"]').click()
+        expect(page.locator('#discovery-film-grid .film-card')).to_have_count(30)
+        assert ids(page)==selected
+        ok('Explore e Descobrir preservam seus filtros e sugestões de forma independente')
+
+        page.locator('[data-action="quiz-edit"]').click()
+        answers=['28','intenso','120','new','conhecidos']
+        for step,answer in enumerate(answers):
+            expect(page.locator('.quiz-step-label')).to_contain_text(f'{step+1} de 5',timeout=15000)
+            if step==1:page.screenshot(path=str(OUT/'09-pergunta-clima.png'),animations='disabled')
+            if step==4:page.screenshot(path=str(OUT/'10-pergunta-descoberta.png'),animations='disabled')
+            page.locator(f'[data-quiz-answer="{answer}"]').click()
+        expect(page.locator('#discovery-result-title')).to_contain_text('Achei',timeout=15000)
+        count=page.locator('#discovery-film-grid .film-card').count()
+        assert 0<count<=30
+        expect(page.locator('.discovery-results .quiz-criteria')).to_contain_text('Tensão e adrenalina')
+        expect(page.locator('.discovery-results .quiz-criteria')).to_contain_text('Sucessos conhecidos')
+        ok('gênero, clima, tempo, época e exposição produzem recomendações concretas')
+
+        page.locator('[data-discovery="generos"]').click()
+        expect(page.locator('#discovery-content .collection-card')).not_to_have_count(0,timeout=15000)
+        page.locator('#discovery-content .collection-card').first.click()
+        expect(page.locator('#discovery-film-grid .film-card')).not_to_have_count(0,timeout=15000)
+        expect(page.locator('.nav-link[data-view="descobrir"]')).to_have_attribute('aria-current','page')
+        page.locator('[data-discovery="produtoras"]').click()
+        expect(page.locator('#discovery-content')).to_contain_text('Tokuma Shoten',timeout=15000)
+        page.screenshot(path=str(OUT/'06-descobrir-estudios.png'),animations='disabled')
+        page.locator('[data-discovery="elenco"]').click()
+        expect(page.locator('#cast-results')).to_contain_text('Henry Cavill',timeout=15000)
+        page.locator('#cast-results .actor-card').first.click()
+        expect(page.locator('#discovery-film-grid .film-card')).not_to_have_count(0,timeout=15000)
+        expect(page.locator('.nav-link[data-view="descobrir"]')).to_have_attribute('aria-current','page')
+        ok('consultas 2, 3 e 4 continuam navegáveis sem redirecionar ao Explorar')
+
+        page.locator('[data-discovery="similares"]').click()
+        page.locator('#reference-search').fill('A Origem')
+        page.locator('#reference-results [data-related="27205"]').click(timeout=15000)
+        expect(page.locator('#related-results-tab')).to_be_visible()
+        expect(page.locator('#related-film-grid .film-card')).to_have_count(24,timeout=30000)
+        expect(page.locator('#movie-dialog')).not_to_be_visible()
+        expect(page.locator('#discovery-content h2')).to_contain_text('A Origem')
+        assert page.locator('#related-film-grid .film-reason').count()==24
+        page.locator('#related-more').scroll_into_view_if_needed()
+        page.wait_for_function('document.querySelectorAll("#related-film-grid .film-card").length>24',timeout=30000)
+        loaded_related=ids(page,'#related-film-grid')
+        assert len(loaded_related)==len(set(loaded_related))
+        expect(page.locator('#back-top')).to_be_visible()
+        page.locator('#related-film-grid .poster-button').first.click()
+        expect(page.locator('#movie-title')).to_be_visible(timeout=15000)
+        page.locator('#close-movie').click()
+        expect(page.locator('#related-film-grid .film-card')).not_to_have_count(0)
+        page.screenshot(path=str(OUT/'12-filmes-parecidos.png'),animations='disabled')
+        page.locator('[data-discovery="resultados"]').click()
+        expect(page.locator('#discovery-film-grid .film-card')).not_to_have_count(0)
+        page.locator('#related-results-tab').click()
+        assert ids(page,'#related-film-grid')==loaded_related
+        ok('aba própria de conexões, motivos, rolagem progressiva, ficha e sugestões preservadas')
+
+        page.set_viewport_size({'width':390,'height':844})
+        page.locator('[data-discovery="quiz"]').click()
+        expect(page.locator('[data-quiz-answer="any"]')).to_be_visible(timeout=15000)
+        page.locator('.quiz-scroll').evaluate('(el)=>el.scrollTop=el.scrollHeight')
+        expect(page.locator('#close-quiz')).to_be_in_viewport()
+        page.screenshot(path=str(OUT/'11-perguntas-mobile.png'),animations='disabled')
+        page.locator('#close-quiz').click()
+        expect(page.locator('#quiz-dialog')).not_to_be_visible()
+        page.locator('.nav-link[data-view="explorar"]').click()
+        expect(page.locator('#film-grid .film-card')).to_have_count(7,timeout=15000)
+        page.locator('#filter-toggle').click()
+        expect(page.locator('#filter-panel')).to_be_visible()
+        page.screenshot(path=str(OUT/'04-filtros-mobile.png'),animations='disabled')
+        page.locator('#apply-mobile').click()
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.screenshot(path=str(OUT/'05-catalogo-mobile.png'),animations='disabled')
+        ok('botões X fixos e filtros legíveis no celular')
+
+        page.set_viewport_size({'width':320,'height':740})
+        page.goto(BASE,wait_until='domcontentloaded')
+        expect(page.locator('#film-grid .film-card')).to_have_count(24,timeout=15000)
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        assert page.locator('.hero-copy').evaluate('(el)=>el.getBoundingClientRect().bottom')<page.locator('.hero-bottom').evaluate('(el)=>el.getBoundingClientRect().top')
+        page.screenshot(path=str(OUT/'08-inicio-mobile-320.png'),animations='disabled')
+        ok('layout de 320px sem sobreposição ou rolagem lateral')
+        assert not errors,errors
+        ok('nenhum erro JavaScript nos fluxos revisados')
+        (OUT/'navegador.json').write_text(json.dumps({'checks':checks,'javascript_errors':errors},ensure_ascii=False,indent=2),encoding='utf-8')
+    except Exception:
+        page.screenshot(path=str(OUT/'erro-revisao.png'))
+        raise
+    finally:
+        browser.close()
+print(f'\n{len(checks)} fluxos de navegador aprovados.',flush=True)
